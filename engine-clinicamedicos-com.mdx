@@ -1,0 +1,92 @@
+---
+title: "engine.clinicamedicos.com"
+description: "Dominio corporativo administrado por infraestructura y guía paso a paso para actualizar su certificado SSL en el servidor RPATIC."
+---
+
+`engine.clinicamedicos.com` es el subdominio corporativo del Grupo Clínica Médicos utilizado para exponer los servicios principales del ecosistema en el servidor **RPATIC**.
+
+## Administración y responsabilidades
+
+- **Administrador del dominio y DNS:** Subdirector de Infraestructura.
+- **Emisión/renovación del certificado:** Infraestructura entrega los archivos del certificado wildcard (`*.clinicamedicos.com`).
+- **Despliegue en RPATIC:** El equipo de Big Data instala el certificado y la llave privada en Nginx.
+
+<Note>
+  Cualquier inconveniente con DNS, enrutamiento corporativo o solicitud de renovación del certificado debe escalarse directamente al encargado de infraestructura.
+</Note>
+
+## Dónde se configura en RPATIC
+
+En el servidor RPATIC, `nginx.service` apunta los bloques de `server_name engine.clinicamedicos.com` en `/etc/nginx/conf.d/rpatic.conf` y `/etc/nginx/sites-available/rpatic.conf` a:
+
+```text
+/home/rpatic/ssl/fullchain.crt
+/home/rpatic/ssl/tls.key
+```
+
+- `fullchain.crt`: Cadena completa en formato PEM (**certificado hoja + certificado intermedio de la CA**, en ese orden).
+- `tls.key`: Llave privada en formato PEM sin passphrase (`chmod 600`).
+
+<Warning>
+  La llave privada `tls.key` y el archivo `.pfx` con su contraseña son información sensible. Nunca los subas a repositorios públicos ni los compartas por canales no autorizados. Para más detalle, consulta [Certificados SSL](/administracion/certificados-ssl).
+</Warning>
+
+## Cómo actualizar el certificado SSL en RPATIC
+
+Cuando Infraestructura entregue la carpeta con la renovación (`.pfx`, clave del PFX y certificado `.crt`/`.txt`), sigue estos pasos desde Git Bash o WSL:
+
+<Steps>
+  <Step title="Respaldar los certificados actuales en RPATIC">
+    ```bash
+    ssh rpatic "mkdir -p ~/backups && cp -a ~/ssl ~/backups/ssl-$(date +%F)"
+    ```
+  </Step>
+  <Step title="Extraer la llave privada desde el PFX y verificar que coincida">
+    Dentro de la carpeta donde recibiste los archivos (te pedirá la contraseña del archivo `CLAVE.txt`):
+
+    ```bash
+    openssl pkcs12 -in "PFX/Descargar clinicamedicos.pfx" -nocerts -nodes -out tls.key
+    ```
+
+    Verifica que el certificado nuevo (`clinicamedicoscrt.txt`) y `tls.key` correspondan al mismo par (ambos hashes `SHA2-256` deben ser idénticos):
+
+    ```bash
+    openssl x509 -in clinicamedicoscrt.txt -noout -pubkey | openssl sha256 && \
+    openssl pkey -in tls.key -pubout | openssl sha256
+    ```
+  </Step>
+  <Step title="Subir el certificado hoja y la llave privada a RPATIC">
+    ```bash
+    scp clinicamedicoscrt.txt rpatic:/home/rpatic/ssl/leaf.crt && \
+    scp tls.key rpatic:/home/rpatic/ssl/tls.key
+    ```
+  </Step>
+  <Step title="Descargar el certificado intermedio y armar fullchain.crt">
+    Nginx requiere la cadena completa (`hoja + intermedio`). Si la red local bloquea la descarga de la CA, descárgalo directamente desde `rpatic` usando la URL del campo _Authority Information Access (CA Issuers)_ del certificado (por ejemplo, para RapidSSL / DigiCert G5):
+
+    ```bash
+    ssh rpatic "curl -sSfL http://cacerts.digicert.com/RapidSSLG5TLSRSA4096SHA3842022CA1.crt -o /tmp/inter.crt && \
+    openssl x509 -inform DER -in /tmp/inter.crt -out /home/rpatic/ssl/intermediate.pem && \
+    openssl x509 -in /home/rpatic/ssl/leaf.crt -out /tmp/leaf_clean.pem && \
+    cat /tmp/leaf_clean.pem /home/rpatic/ssl/intermediate.pem > /home/rpatic/ssl/fullchain.crt && \
+    chmod 644 /home/rpatic/ssl/fullchain.crt && chmod 600 /home/rpatic/ssl/tls.key && \
+    rm -f /tmp/inter.crt /tmp/leaf_clean.pem"
+    ```
+
+    <Info>
+      Pasar `leaf.crt` por `openssl x509 -out` garantiza formato PEM limpio con salto de línea final y evita el error de Nginx `PEM_read_bio_X509_AUX() failed (bad end line)`.
+    </Info>
+  </Step>
+  <Step title="Validar sintaxis y recargar Nginx">
+    ```bash
+    ssh -t rpatic "sudo nginx -t && sudo systemctl reload nginx"
+    ```
+  </Step>
+  <Step title="Verificar el certificado activo por HTTPS">
+    ```bash
+    openssl s_client -connect engine.clinicamedicos.com:443 -servername engine.clinicamedicos.com </dev/null 2>/dev/null | openssl x509 -noout -subject -issuer -dates
+    ```
+
+    Recuerda eliminar el archivo temporal `tls.key` de tu carpeta local al finalizar.
+  </Step>
+</Steps>
