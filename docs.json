@@ -131,7 +131,7 @@
               "dominios/introduccion",
               "dominios/gcmbigdata-online",
               "dominios/compra-y-configuracion",
-              "engine-clinicamedicos-com"
+              "dominios/engine-clinicamedicos-com"
             ]
           }
         ]
@@ -168,8 +168,12 @@
       "claude",
       "perplexity",
       "mcp",
-      "cursor",
-      "vscode"
+      "vscode",
+      "download-pdf",
+      "aistudio"
     ]
+  },
+  "appearance": {
+    "default": "dark"
   }
 }
